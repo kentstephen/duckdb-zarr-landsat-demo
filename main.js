@@ -19,6 +19,10 @@ const BANDS = ["red", "green", "blue", "nir", "swir1", "swir2"];
 const idx = Object.fromEntries(BANDS.map((b, i) => [b, i]));
 const SCALE = 0.0000275, OFFSET = -0.2;
 const CLIM = [0.5, 0.92];
+// NDVI ramp: Crameri's bamako in its own direction: low NDVI is dark, dense leaf
+// cover is bright. Lightness rises steadily from one end to the other.
+const BAMAKO = ["#00404d", "#134b42", "#265737", "#3a652a", "#52741c", "#71870b", "#969206", "#c5ae32", "#ffe599"];
+const glsl = (hex) => `vec3(${[1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(4)).join(", ")})`;
 const STATES = q.get("states") || ROOT.replace(/\/[^/]+$/, "/supplemental/tiger_states.parquet");
 const BUDGET = Number(q.get("budget")) || 150000; // pixels per year in the local table
 const $ = (id) => document.getElementById(id);
@@ -71,7 +75,8 @@ const Composite = {
   inject: {
     "fs:#decl": `precision highp sampler2DArray;
 uniform sampler2DArray dataTex;
-float bandAt(int i) { return texture(dataTex, vec3(geometry.uv, float(i))).r; }`,
+float bandAt(int i) { return texture(dataTex, vec3(geometry.uv, float(i))).r; }
+const vec3 RAMP[${BAMAKO.length}] = vec3[${BAMAKO.length}](${BAMAKO.map(glsl).join(", ")});`,
     "fs:DECKGL_FILTER_COLOR": `
   float nirDN = bandAt(${idx.nir}), redDN = bandAt(${idx.red});
   if (nirDN == 0.0) discard;
@@ -79,8 +84,9 @@ float bandAt(int i) { return texture(dataTex, vec3(geometry.uv, float(i))).r; }`
   float red = redDN * ${SCALE} + (${OFFSET});
   float ndvi = (nir - red) / max(nir + red, 1e-4);
   float norm = clamp((ndvi - ${CLIM[0]}) / (${CLIM[1]} - ${CLIM[0]}), 0.0, 1.0);
-  vec3 g0 = vec3(0.07,0.19,0.06), g1 = vec3(0.17,0.42,0.18), g2 = vec3(0.35,0.63,0.31), g3 = vec3(0.61,0.81,0.50), g4 = vec3(0.81,0.91,0.70);
-  vec3 rgb = norm < 0.25 ? mix(g0,g1,norm/0.25) : norm < 0.5 ? mix(g1,g2,(norm-0.25)/0.25) : norm < 0.75 ? mix(g2,g3,(norm-0.5)/0.25) : mix(g3,g4,(norm-0.75)/0.25);
+  float rt = norm * ${BAMAKO.length - 1}.0;
+  int ri = int(min(floor(rt), ${BAMAKO.length - 2}.0));
+  vec3 rgb = mix(RAMP[ri], RAMP[ri + 1], rt - float(ri));
   if (${M}.mode == 1.0) {
     vec3 sr = vec3(redDN, bandAt(${idx.green}), bandAt(${idx.blue})) * ${SCALE} + (${OFFSET});
     rgb = pow(clamp(sr / 0.30, 0.0, 1.0), vec3(1.0 / 2.0));
@@ -199,7 +205,9 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "f" || e.key === "F") toggleFull();
 });
 const modeButtons = [$("mColor"), $("mNdvi"), $("mFalse")];
-function setMode(m) { mode = m; modeButtons.forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.mode) === m))); rerender(); }
+$("ndviRamp").style.background = `linear-gradient(90deg, ${BAMAKO.join(", ")})`;
+$("ndviLo").textContent = `${CLIM[0]} or less`; $("ndviHi").textContent = `${CLIM[1]} or more`;
+function setMode(m) { mode = m; $("ndviKey").hidden = m !== 0; modeButtons.forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.mode) === m))); rerender(); }
 modeButtons.forEach((b) => b.addEventListener("click", () => setMode(Number(b.dataset.mode))));
 
 // ---- DuckDB-Wasm with the zarr extension ----

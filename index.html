@@ -67,6 +67,11 @@
   .seg button { font: inherit; font-size: 14px; color: var(--ink-2); background: transparent; border: 0; border-radius: 4px; padding: 7px 8px; cursor: pointer; }
   .seg button[aria-pressed=true] { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--rule) inset; }
 
+  .key { display: grid; gap: 4px; }
+  .key .ramp { height: 14px; border-radius: 3px; }
+  .key .ends { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .key .ends + .ends { color: var(--ink-3); }
+
   /* ---- the SQL panel ---- */
   #panel {
     top: 14px; right: 14px; bottom: 14px; width: var(--panel-w);
@@ -139,6 +144,11 @@
     <button id="mColor" data-mode="1" aria-pressed="true">True color</button>
     <button id="mNdvi" data-mode="0" aria-pressed="false">NDVI</button>
     <button id="mFalse" data-mode="2" aria-pressed="false" title="swir2, nir, red">False color</button>
+  </div>
+  <div class="key" id="ndviKey" hidden>
+    <div class="ramp" id="ndviRamp"></div>
+    <div class="ends"><span id="ndviLo"></span><span>NDVI</span><span id="ndviHi"></span></div>
+    <div class="ends"><span>water, bare, cut, built</span><span>dense leaf cover</span></div>
   </div>
 </div>
 
