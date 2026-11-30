@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>duckdb-zarr: Landsat change in the map view</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.css">
+<style>
+  :root {
+    --ground: #141311;
+    --panel: #26231f;
+    --panel-2: #302c27;
+    --code: #1b1917;
+    --rule: #403b34;
+    --ink: #efe9de;
+    --ink-2: #b6aea1;
+    --ink-3: #7f786c;
+    --line: #a6d88a;          /* the series: pale green on dark */
+    --focus: #ffd166;         /* the year on the map, and what the map wrote into the SQL */
+    --warn: #f2a65a;
+    --card-w: 290px;
+    --panel-w: 460px;
+    font-family: "Atkinson Hyperlegible Next", "Atkinson Hyperlegible", system-ui, sans-serif;
+    font-size: 15px;
+    line-height: 1.4;
+    color: var(--ink);
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: var(--ground); overflow: hidden; }
+  #map { position: fixed; inset: 0; background: var(--ground); }
+  #map canvas { outline: none; }
+  .maplibregl-ctrl-attrib { font-size: 11px; background: rgba(38,35,31,.8); color: var(--ink-2); }
+  .maplibregl-ctrl-attrib a { color: var(--ink-2); }
+
+  .card, #panel {
+    position: fixed; z-index: 2;
+    background: rgba(38,35,31,.86); border: 1px solid var(--rule); border-radius: 10px;
+    -webkit-backdrop-filter: blur(10px) saturate(1.1); backdrop-filter: blur(10px) saturate(1.1);
+    box-shadow: 0 6px 24px rgba(0,0,0,.35);
+  }
+  .card {
+    top: 14px; left: 14px; width: var(--card-w); max-height: calc(100% - 28px); overflow-y: auto;
+    display: flex; flex-direction: column; gap: 14px; padding: 16px 18px;
+  }
+  h1 { font-size: 17px; font-weight: 700; margin: 0; letter-spacing: 0.01em; }
+  .lede { color: var(--ink-2); font-size: 13.5px; margin: 4px 0 0; }
+  .links { margin: 6px 0 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; }
+  .links a { color: var(--ink-2); text-decoration: none; border-bottom: 1px dotted var(--ink-3); }
+
+  .year { display: flex; align-items: baseline; gap: 10px; }
+  .year output { font-size: 46px; font-weight: 500; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .year .of { color: var(--ink-3); font-size: 13px; }
+  input[type=range] { width: 100%; accent-color: var(--ink-2); margin: 6px 0 0; }
+  input:focus-visible, button:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .keys { margin: 8px 0 0; display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-3); }
+  .keys span { margin-left: 4px; }
+  .kbd {
+    font: inherit; font-size: 13px; font-weight: 500; color: var(--ink-2); background: var(--panel-2);
+    border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: 4px; padding: 1px 7px; cursor: pointer; line-height: 1.3;
+  }
+  .kbd:hover { color: var(--ink); border-color: var(--ink-3); }
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--panel-2); border-radius: 6px; padding: 3px; gap: 3px; }
+  .seg button { font: inherit; font-size: 14px; color: var(--ink-2); background: transparent; border: 0; border-radius: 4px; padding: 7px 8px; cursor: pointer; }
+  .seg button[aria-pressed=true] { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--rule) inset; }
+
+  /* ---- the SQL panel ---- */
+  #panel {
+    top: 14px; right: 14px; bottom: 14px; width: var(--panel-w);
+    display: flex; flex-direction: column; gap: 14px; padding: 16px 18px; overflow-y: auto;
+  }
+  #panel header { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  #panel h2 { font-size: 16px; font-weight: 700; margin: 0; }
+  .btn { font: inherit; font-size: 13px; color: var(--ink); background: var(--panel-2); border: 1px solid var(--rule); border-radius: 5px; padding: 4px 10px; cursor: pointer; }
+  .btn:hover { border-color: var(--ink-3); }
+  .btn.quiet { color: var(--ink-2); background: transparent; }
+  #panelOpen { position: fixed; top: 14px; right: 14px; z-index: 2; padding: 8px 12px; background: rgba(38,35,31,.9); }
+  .step { display: grid; gap: 6px; }
+  .step h3 { font-size: 13.5px; font-weight: 500; color: var(--ink-2); margin: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .step h3 b { color: var(--ink); font-weight: 700; }
+  .step h3 span { color: var(--ink-3); font-weight: 400; font-variant-numeric: tabular-nums; }
+  .small { margin: 0; color: var(--ink-3); font-size: 12.5px; }
+  pre, textarea {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5;
+    margin: 0; background: var(--code); color: var(--ink); border: 1px solid var(--rule); border-radius: 6px; padding: 10px 12px;
+  }
+  pre { white-space: pre; overflow-x: auto; color: var(--ink-2); }
+  pre mark { background: rgba(255,209,102,.16); color: var(--focus); border-bottom: 1px solid var(--focus); border-radius: 2px; padding: 0 1px; }
+  textarea { width: 100%; min-height: 128px; resize: vertical; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .bar .grow { flex: 1; }
+  .progress { height: 4px; border-radius: 2px; background: var(--panel-2); overflow: hidden; }
+  .progress i { display: block; height: 100%; width: 0; background: var(--focus); transition: width .2s; }
+  .status { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; margin: 0; min-height: 1.4em; }
+  .err { font-size: 13px; color: var(--warn); margin: 0; white-space: pre-wrap; font-family: "JetBrains Mono", ui-monospace, monospace; }
+  .err::before { content: "SQL error: "; font-weight: 700; }
+
+  svg.chart { width: 100%; height: auto; display: block; overflow: visible; }
+  svg.chart text { fill: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+  svg.chart .grid { stroke: var(--rule); stroke-width: 1; }
+  svg.chart .line { fill: none; stroke: var(--line); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  svg.chart .pt { fill: var(--line); }
+  svg.chart .pt.now { fill: var(--focus); r: 5; }
+  svg.chart .now-line { stroke: var(--focus); stroke-width: 1.5; }
+  svg.chart .cursor { stroke: var(--ink-2); stroke-width: 1; stroke-dasharray: 2 3; }
+  svg.chart .hit { fill: transparent; cursor: crosshair; }
+  .readout { font-size: 13.5px; min-height: 1.4em; margin: 0; font-variant-numeric: tabular-nums; }
+  .readout .k { color: var(--ink-3); }
+  .empty { color: var(--ink-3); font-size: 13.5px; margin: 0; }
+
+  #boot { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 3; font-size: 12.5px; color: var(--ink-2); background: rgba(38,35,31,.9); padding: 4px 10px; border-radius: 4px; pointer-events: none; }
+
+  @media (max-width: 820px) {
+    .card { right: 10px; left: 10px; top: 10px; width: auto; padding: 10px 12px; gap: 8px; }
+    .lede, .links, .keys { display: none; }
+    .year output { font-size: 30px; }
+    #panel { top: auto; left: 10px; right: 10px; bottom: 10px; width: auto; height: 48vh; padding: 12px 14px; }
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="card" aria-label="Map controls">
+  <div>
+    <h1>Landsat change in the map view</h1>
+    <p class="lede">The picture is drawn straight from the Zarr pyramid. The numbers come from SQL: DuckDB reads the same store in your browser with the zarr extension.</p>
+    <p class="links"><a href="https://source.coop/kentstephen/landsat-mosaics-new-england">Dataset</a><a href="https://xql.systems/duckdb-zarr/examples/geoscience/">duckdb-zarr geoscience guide</a></p>
+  </div>
+  <div>
+    <div class="year"><output id="yearOut" for="year"></output><span class="of" id="yearOf"></span></div>
+    <input type="range" id="year" min="0" max="0" value="0" aria-label="Year on the map">
+    <p class="keys"><button class="kbd" id="yearPrev" aria-label="Year before">[</button><button class="kbd" id="yearNext" aria-label="Year after">]</button><span>step the year</span><button class="kbd" id="fsBtn" aria-label="Full screen" style="margin-left:auto">F</button><span>full screen</span></p>
+  </div>
+  <div class="seg" role="group" aria-label="Picture">
+    <button id="mColor" data-mode="1" aria-pressed="true">True color</button>
+    <button id="mNdvi" data-mode="0" aria-pressed="false">NDVI</button>
+    <button id="mFalse" data-mode="2" aria-pressed="false" title="swir2, nir, red">False color</button>
+  </div>
+</div>
+
+<button class="btn" id="panelOpen" hidden>Show SQL</button>
+<aside id="panel" aria-label="SQL over the map view">
+  <header>
+    <h2>SQL over the map view</h2>
+    <button class="btn quiet" id="panelClose">Hide</button>
+  </header>
+
+  <div class="step">
+    <h3><span><b>1.</b> Pull the view into a local table</span><span id="pullMeta"></span></h3>
+    <pre id="pullSql" aria-label="The statement that loads one year of the map view"></pre>
+    <div class="progress" aria-hidden="true"><i id="prog"></i></div>
+    <p class="status" id="pullStatus">Starting DuckDB</p>
+    <p class="small">The map fills in the highlighted values: the pyramid level for this zoom, the year, and the box on screen. One statement runs per year, newest first. Moving the map starts again.</p>
+  </div>
+
+  <div class="step">
+    <h3><span><b>2.</b> Ask a question of it</span><span id="askMeta"></span></h3>
+    <textarea id="askSql" spellcheck="false" aria-label="Query over the local table. First column is plotted across, second column up."></textarea>
+    <div class="bar">
+      <button class="btn" id="run">Run</button>
+      <span class="small">Cmd or Ctrl + Enter</span>
+      <span class="grow"></span>
+      <button class="btn quiet" data-preset="mean">Mean NDVI</button>
+      <button class="btn quiet" data-preset="low">Share below 0.6</button>
+    </div>
+    <p class="err" id="askErr" hidden></p>
+  </div>
+
+  <div class="step">
+    <h3><span><b>3.</b> The answer, by year</span><span id="chartMeta"></span></h3>
+    <div id="chart"><p class="empty">Waiting for the first year.</p></div>
+    <p class="readout" id="readout"></p>
+    <p class="small">First column across, second column up. Click a point to show that year on the map.</p>
+  </div>
+</aside>
+<div id="boot">Opening the store</div>
+<script type="module" src="/main.js"></script>
+</body>
+</html>

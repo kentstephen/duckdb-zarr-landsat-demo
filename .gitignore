@@ -1,0 +1,8 @@
+node_modules/
+.DS_Store
+dist/
+shot*.png
+.claude/
+CLAUDE.md
+**/CLAUDE*.md
+public/zarr.duckdb_extension.wasm

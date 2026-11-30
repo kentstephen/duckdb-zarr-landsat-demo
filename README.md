@@ -1,0 +1,55 @@
+# duckdb-zarr Landsat demo
+
+An interactive map over the New England leaf-on Landsat composites (2000 to 2025)
+with two readers of the same public Zarr pyramid:
+
+- **The picture** is drawn by deck.gl-zarr and zarrita, straight from the chunks.
+- **The numbers** come from SQL. DuckDB-Wasm loads the
+  [duckdb-zarr](https://github.com/xqlsystems/duckdb-zarr) extension and reads the
+  box on screen with `read_zarr`, in the browser. There is no server.
+
+## How it works
+
+1. The map writes the pyramid level, the year and the box on screen into a
+   `read_zarr(... group_path := ..., bounds := ...)` statement. One statement runs
+   per year, newest first, and each inserts into a local table named `viewport`.
+   Moving the map starts again.
+2. An editable query runs over `viewport`. It reruns as each year lands, and on
+   Run or Cmd/Ctrl + Enter.
+3. The first two columns of the result are plotted. Clicking a point shows that
+   year on the map.
+
+The level is the finest one that keeps the box under about 150,000 pixels per
+year (`?budget=` changes it), so the local table stays near 4 million rows at
+most. In a headless Chromium test the opening view (240 m pixels, 51,505 per
+year) loaded all 26 years, 1.3 million rows, in 9.4 s, and queries over the
+local table ran in 17 to 47 ms.
+
+## Run locally
+
+Requires Node.js 20.19+ and `gh` to fetch the extension build.
+
+```sh
+npm install
+# wasm_eh build of the zarr extension that matches @duckdb/duckdb-wasm 1.33.1-dev110.0
+gh run download 40233921996 --repo xqlsystems/duckdb-zarr \
+  --name zarr-v2.0.0-extension-wasm_eh --dir public
+shasum -a 256 --check extension.sha256
+npm run dev
+```
+
+Opens on http://localhost:5174/. The extension is a development build, not signed
+by DuckDB, so the page opens the database with `allowUnsignedExtensions`. The
+package version and the extension build are pinned together, the same pair the
+duckdb-zarr biology demo uses; change one and the other has to change with it.
+
+URL parameters: `lng`, `lat`, `zoom`, `year`, `budget`, `src` (another copy of the
+pyramid), `basemap` (a MapLibre style URL).
+
+## Sources
+
+- Dataset: https://source.coop/kentstephen/landsat-mosaics-new-england (CC0-1.0).
+  USGS Landsat Collection 2 Level-2 via the Microsoft Planetary Computer.
+- duckdb-zarr geoscience guide: https://xql.systems/duckdb-zarr/examples/geoscience/
+
+Built with DuckDB-Wasm, duckdb-zarr, deck.gl, deck.gl-zarr, zarrita and MapLibre.
