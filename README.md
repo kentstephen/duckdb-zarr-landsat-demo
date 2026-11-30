@@ -65,7 +65,10 @@ build, not signed by DuckDB, so the page opens the database with
 `@duckdb/duckdb-wasm` 1.33.1-dev110.0, the same pair the duckdb-zarr biology demo
 uses; change one and the other has to change with it.
 
-URL parameters: `lng`, `lat`, `zoom`, `year`, `budget`, `src` (another copy of the
+Keys: `[` and `]` step the year, `F` is full screen, `L` turns the place labels on
+and off.
+
+URL parameters: `lng`, `lat`, `zoom`, `year`, `labels=0`, `budget`, `src` (another copy of the
 pyramid), `states` (another boundary Parquet file), `basemap` (a MapLibre style URL).
 
 ## Sources

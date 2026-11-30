@@ -198,11 +198,20 @@ $("yearPrev").addEventListener("click", () => stepYear(-1));
 $("yearNext").addEventListener("click", () => stepYear(1));
 const toggleFull = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
 $("fsBtn").addEventListener("click", toggleFull);
+// the basemap's place names, on or off
+let labelsOn = q.get("labels") !== "0";
+function setLabels(on) {
+  labelsOn = on;
+  for (const l of map.getStyle()?.layers ?? []) if (l.type === "symbol") map.setLayoutProperty(l.id, "visibility", on ? "visible" : "none");
+  $("labelsBtn").setAttribute("aria-pressed", String(on)); $("labelsState").textContent = on ? "labels on" : "labels off";
+}
+$("labelsBtn").addEventListener("click", () => setLabels(!labelsOn));
 document.addEventListener("fullscreenchange", () => { map.resize(); pad(); });
 document.addEventListener("keydown", (e) => {
   if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName) || e.metaKey || e.ctrlKey) return;
   if (e.key === "[" || e.key === "]") stepYear(e.key === "]" ? 1 : -1);
   if (e.key === "f" || e.key === "F") toggleFull();
+  if (e.key === "l" || e.key === "L") setLabels(!labelsOn);
 });
 const modeButtons = [$("mColor"), $("mNdvi"), $("mFalse")];
 $("ndviRamp").style.background = `linear-gradient(90deg, ${BAMAKO.join(", ")})`;
@@ -351,6 +360,7 @@ map.on("load", async () => {
   map.addControl(overlay);
   loadStates().then(rerender).catch((e) => console.warn(`State lines did not load: ${e.message}`));
   pad();
+  setLabels(labelsOn);
   boot("");
   try { await startDuckDB(); } catch (e) { $("pullStatus").textContent = `DuckDB did not start: ${e.message}`; return; }
   map.on("moveend", schedule);
