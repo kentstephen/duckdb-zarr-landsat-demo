@@ -5,4 +5,3 @@ shot*.png
 .claude/
 CLAUDE.md
 **/CLAUDE*.md
-public/zarr.duckdb_extension.wasm

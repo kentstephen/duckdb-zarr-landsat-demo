@@ -30,23 +30,40 @@ most. In a headless Chromium test the opening view (240 m pixels, 51,505 per
 year) loaded all 26 years, 1.3 million rows, in 9.4 s, and queries over the
 local table ran in 17 to 47 ms.
 
+Live: https://kentstephen.github.io/duckdb-zarr-landsat-demo/
+
+## The code
+
+The app is two files:
+
+- [`main.js`](https://github.com/kentstephen/duckdb-zarr-landsat-demo/blob/main/main.js):
+  the map and imagery layer, the state lines, DuckDB-Wasm startup, the per-year
+  `read_zarr` loader, the query runner and the chart.
+- [`index.html`](https://github.com/kentstephen/duckdb-zarr-landsat-demo/blob/main/index.html):
+  the page, the panel and the styles.
+
 ## Run locally
 
-Requires Node.js 20.19+ and `gh` to fetch the extension build.
+Requires Node.js 20.19+.
 
 ```sh
 npm install
-# wasm_eh build of the zarr extension that matches @duckdb/duckdb-wasm 1.33.1-dev110.0
-gh run download 40233921996 --repo xqlsystems/duckdb-zarr \
-  --name zarr-v2.0.0-extension-wasm_eh --dir public
-shasum -a 256 --check extension.sha256
 npm run dev
 ```
 
-Opens on http://localhost:5174/. The extension is a development build, not signed
-by DuckDB, so the page opens the database with `allowUnsignedExtensions`. The
-package version and the extension build are pinned together, the same pair the
-duckdb-zarr biology demo uses; change one and the other has to change with it.
+Opens on http://localhost:5174/.
+
+## The extension build
+
+`public/zarr.duckdb_extension.wasm` is the `wasm_eh` build of
+[duckdb-zarr](https://github.com/xqlsystems/duckdb-zarr) from its CI run
+40233921996 (artifact `zarr-v2.0.0-extension-wasm_eh`), unmodified, with its
+Apache-2.0 license next to it in `public/LICENSE-duckdb-zarr.txt`.
+`shasum -a 256 --check extension.sha256` verifies it. It is a development
+build, not signed by DuckDB, so the page opens the database with
+`allowUnsignedExtensions`. It is pinned together with
+`@duckdb/duckdb-wasm` 1.33.1-dev110.0, the same pair the duckdb-zarr biology demo
+uses; change one and the other has to change with it.
 
 URL parameters: `lng`, `lat`, `zoom`, `year`, `budget`, `src` (another copy of the
 pyramid), `states` (another boundary Parquet file), `basemap` (a MapLibre style URL).
