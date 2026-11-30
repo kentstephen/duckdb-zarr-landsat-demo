@@ -8,6 +8,10 @@ import * as zarr from "zarrita";
 import * as duckdb from "@duckdb/duckdb-wasm";
 import duckdbWasm from "@duckdb/duckdb-wasm/dist/duckdb-base.wasm?url";
 import duckdbWorker from "@duckdb/duckdb-wasm/dist/duckdb-browser-base.worker.js?url";
+import { GeoArrowPathLayer } from "@geoarrow/deck.gl-layers";
+import { Field, FixedSizeList, Float64, List, makeData, RecordBatch, Schema, Struct } from "apache-arrow";
+import { asyncBufferFromUrl, parquetReadObjects } from "hyparquet";
+import { compressors } from "hyparquet-compressors";
 
 const q = new URLSearchParams(location.search);
 const ROOT = q.get("src") || "https://data.source.coop/kentstephen/landsat-mosaics-new-england/pyramid_v1";
@@ -15,6 +19,7 @@ const BANDS = ["red", "green", "blue", "nir", "swir1", "swir2"];
 const idx = Object.fromEntries(BANDS.map((b, i) => [b, i]));
 const SCALE = 0.0000275, OFFSET = -0.2;
 const CLIM = [0.5, 0.92];
+const STATES = q.get("states") || ROOT.replace(/\/[^/]+$/, "/supplemental/tiger_states.parquet");
 const BUDGET = Number(q.get("budget")) || 150000; // pixels per year in the local table
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
@@ -105,6 +110,32 @@ function makeLayer() {
   });
 }
 
+// ---- the state lines: the dataset's own TIGER boundary file, as one GeoArrow batch of rings ----
+let stateLines;
+async function loadStates() {
+  const file = await asyncBufferFromUrl({ url: STATES });
+  const rows = (await parquetReadObjects({ file, columns: ["kind", "geometry"], compressors })).filter((r) => r.kind === "state");
+  const rings = rows.flatMap(({ geometry: g }) => (g.type === "Polygon" ? [g.coordinates] : g.coordinates).flat());
+  const points = rings.reduce((n, r) => n + r.length, 0);
+  const coords = new Float64Array(points * 2), starts = new Int32Array(rings.length + 1);
+  let k = 0;
+  rings.forEach((r, i) => { starts[i] = k / 2; for (const [x, y] of r) { coords[k++] = x; coords[k++] = y; } });
+  starts[rings.length] = points;
+  const XY = new FixedSizeList(2, new Field("xy", new Float64(), false));
+  const LINE = new List(new Field("vertices", XY, false));
+  const f = new Field("geometry", LINE, false, new Map([["ARROW:extension:name", "geoarrow.linestring"]]));
+  const xy = makeData({ type: XY, length: points, nullCount: 0, child: makeData({ type: new Float64(), length: points * 2, nullCount: 0, data: coords }) });
+  const line = makeData({ type: LINE, length: rings.length, nullCount: 0, valueOffsets: starts, child: xy });
+  const batch = new RecordBatch(new Schema([f]), makeData({ type: new Struct([f]), length: rings.length, nullCount: 0, children: [line] }));
+  stateLines = { batch, line, rings: rings.length, points };
+}
+// one stroke in the panel's ink color, under the basemap labels
+const statesLayer = () => stateLines && new GeoArrowPathLayer({
+  id: "states", data: stateLines.batch, getPath: stateLines.line,
+  getColor: [239, 233, 222, 215], getWidth: 1.5, widthUnits: "pixels", jointRounded: true, capRounded: true, pickable: false, beforeId,
+});
+const layers = () => [makeLayer(), statesLayer()].filter(Boolean);
+
 // ---- the map: fills the window, opens on the cutting north of Katahdin ----
 const map = new maplibregl.Map({
   container: "map", style: q.get("basemap") || "https://tiles.openfreemap.org/styles/positron",
@@ -114,7 +145,7 @@ const map = new maplibregl.Map({
 map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "Landsat: USGS, via Planetary Computer" }), "bottom-left");
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-left");
 let overlay;
-const rerender = () => overlay?.setProps({ layers: [makeLayer()] });
+const rerender = () => overlay?.setProps({ layers: layers() });
 map.on("error", (e) => boot(`Map error: ${e?.error?.message || e}`));
 
 // ---- the panel: open by default, the map pads itself so the center stays in the clear part ----
@@ -308,13 +339,14 @@ function drawChart() {
 // ---- go ----
 map.on("load", async () => {
   beforeId = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
-  overlay = new MapboxOverlay({ interleaved: true, layers: [makeLayer()] });
+  overlay = new MapboxOverlay({ interleaved: true, layers: layers() });
   map.addControl(overlay);
+  loadStates().then(rerender).catch((e) => console.warn(`State lines did not load: ${e.message}`));
   pad();
   boot("");
   try { await startDuckDB(); } catch (e) { $("pullStatus").textContent = `DuckDB did not start: ${e.message}`; return; }
   map.on("moveend", schedule);
   map.on("resize", () => { pad(); schedule(); });
   schedule();
-  window.__demo = { map, years, get loaded() { return loadedYears; }, get points() { return points; }, get gen() { return gen; } };
+  window.__demo = { map, years, get states() { return stateLines && { rings: stateLines.rings, points: stateLines.points }; }, sql: async (t) => (await conn.query(t)).toArray().map((r) => r.toJSON()), get loaded() { return loadedYears; }, get points() { return points; }, get gen() { return gen; } };
 });

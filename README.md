@@ -8,6 +8,11 @@ with two readers of the same public Zarr pyramid:
   [duckdb-zarr](https://github.com/xqlsystems/duckdb-zarr) extension and reads the
   box on screen with `read_zarr`, in the browser. There is no server.
 
+The state lines are the dataset's own `supplemental/tiger_states.parquet` (Census
+TIGER 2024), read with hyparquet and drawn as one GeoArrow batch by
+`GeoArrowPathLayer`. They are not read through DuckDB: the DuckDB-Wasm build this
+extension is pinned to has no Parquet extension published for it.
+
 ## How it works
 
 1. The map writes the pyramid level, the year and the box on screen into a
@@ -44,7 +49,7 @@ package version and the extension build are pinned together, the same pair the
 duckdb-zarr biology demo uses; change one and the other has to change with it.
 
 URL parameters: `lng`, `lat`, `zoom`, `year`, `budget`, `src` (another copy of the
-pyramid), `basemap` (a MapLibre style URL).
+pyramid), `states` (another boundary Parquet file), `basemap` (a MapLibre style URL).
 
 ## Sources
 
@@ -52,4 +57,5 @@ pyramid), `basemap` (a MapLibre style URL).
   USGS Landsat Collection 2 Level-2 via the Microsoft Planetary Computer.
 - duckdb-zarr geoscience guide: https://xql.systems/duckdb-zarr/examples/geoscience/
 
-Built with DuckDB-Wasm, duckdb-zarr, deck.gl, deck.gl-zarr, zarrita and MapLibre.
+Built with DuckDB-Wasm, duckdb-zarr, deck.gl, deck.gl-zarr, zarrita, GeoArrow
+deck.gl layers, hyparquet and MapLibre.
