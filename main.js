@@ -230,7 +230,7 @@ $("yearPrev").addEventListener("click", () => stepYear(-1));
 $("yearNext").addEventListener("click", () => stepYear(1));
 // the card folds down to the year, the picture's name and its key
 const card = $("card");
-$("cardToggle").addEventListener("click", () => { const min = card.classList.toggle("min"); $("cardToggle").textContent = min ? "Expand" : "Collapse"; $("cardToggle").setAttribute("aria-expanded", String(!min)); });
+$("cardToggle").addEventListener("click", () => { const min = card.classList.toggle("min"); for (const a of ["aria-label", "title"]) $("cardToggle").setAttribute(a, min ? "Expand" : "Collapse"); $("cardToggle").setAttribute("aria-expanded", String(!min)); });
 const toggleFull = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
 $("fsBtn").addEventListener("click", toggleFull);
 // the basemap's place names, on or off

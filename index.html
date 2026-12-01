@@ -107,6 +107,10 @@
   .btn { font: inherit; font-size: 13px; color: var(--ink); background: var(--panel-2); border: 1px solid var(--rule); border-radius: 5px; padding: 4px 10px; cursor: pointer; }
   .btn:hover { border-color: var(--ink-3); }
   .btn.quiet { color: var(--ink-2); background: transparent; }
+  /* One chevron for both cards: it points at the edge the card folds toward, and turns around once folded. */
+  .btn.arrow { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; padding: 5px 6px; }
+  .btn.arrow svg { width: 14px; height: 14px; display: block; transform: rotate(var(--turn, 0deg)); }
+  .card.min #cardToggle, #panelClose { --turn: 180deg; }
   #panelOpen { position: fixed; top: 14px; right: 14px; z-index: 2; padding: 8px 12px; background: rgba(38,35,31,.9); }
   .step { display: grid; gap: 6px; }
   .step h3 { font-size: 13.5px; font-weight: 500; color: var(--ink-2); margin: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
@@ -149,6 +153,8 @@
   #boot { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 3; font-size: 12.5px; color: var(--ink-2); background: rgba(38,35,31,.9); padding: 4px 10px; border-radius: 4px; pointer-events: none; }
 
   @media (max-width: 820px) {
+    #cardToggle, #panelOpen { --turn: 90deg; }
+    .card.min #cardToggle, #panelClose { --turn: 270deg; }
     .card { right: 10px; left: 10px; top: 10px; width: auto; padding: 10px 12px; gap: 8px; }
     .lede, .links, .keys { display: none; }
     .year output { font-size: 30px; }
@@ -161,7 +167,7 @@
 
 <div class="card" id="card" aria-label="Map controls">
   <div>
-    <header><h1>Landsat change in the map view</h1><button class="btn quiet" id="cardToggle" aria-expanded="true">Collapse</button></header>
+    <header><h1>Landsat change in the map view</h1><button class="btn quiet arrow" id="cardToggle" aria-expanded="true" aria-label="Collapse" title="Collapse"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></header>
     <p class="lede">The picture is drawn straight from the Zarr pyramid. The numbers come from SQL: DuckDB reads the same store in your browser with the zarr extension.</p>
     <p class="links"><a href="https://source.coop/kentstephen/landsat-mosaics-new-england">Dataset</a><a href="https://xql.systems/duckdb-zarr/examples/geoscience/">duckdb-zarr geoscience guide</a></p>
   </div>
@@ -193,11 +199,11 @@
   </div>
 </div>
 
-<button class="btn" id="panelOpen" hidden>Show SQL</button>
+<button class="btn arrow" id="panelOpen" aria-label="Show SQL" title="Show SQL" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>SQL</span></button>
 <aside id="panel" aria-label="SQL over the map view">
   <header>
     <h2>SQL over the map view</h2>
-    <button class="btn quiet" id="panelClose">Hide</button>
+    <button class="btn quiet arrow" id="panelClose" aria-label="Hide" title="Hide"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   </header>
 
   <div class="step">
