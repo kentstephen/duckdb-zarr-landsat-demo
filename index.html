@@ -64,7 +64,7 @@
   }
   .kbd:hover { color: var(--ink); border-color: var(--ink-3); }
   .kbd[aria-pressed=false] { color: var(--ink-3); border-style: dashed; }
-  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--panel-2); border-radius: 6px; padding: 3px; gap: 3px; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--panel-2); border-radius: 6px; padding: 3px; gap: 3px; }
   .seg button { font: inherit; font-size: 14px; color: var(--ink-2); background: transparent; border: 0; border-radius: 4px; padding: 7px 8px; cursor: pointer; }
   .seg button[aria-pressed=true] { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--rule) inset; }
 
@@ -72,6 +72,30 @@
   .key .ramp { height: 14px; border-radius: 3px; }
   .key .ends { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
   .key .ends + .ends { color: var(--ink-3); }
+  .span { display: grid; gap: 4px; font-size: 12.5px; color: var(--ink-2); margin-top: 4px; }
+  .span output { color: var(--ink); font-variant-numeric: tabular-nums; }
+  /* one track, two handles, drawn to match the year slider: two range inputs stacked, only their thumbs take the pointer */
+  .dual { position: relative; height: 16px; margin-top: 2px; }
+  .dual .track { position: absolute; left: 8px; right: 8px; top: 5px; height: 6px; }
+  .dual .track::before { content: ""; position: absolute; inset: 0 -8px; border-radius: 3px; background: var(--panel-2); border: 1px solid var(--ink-3); }
+  .dual .track i { position: absolute; top: 0; bottom: 0; background: var(--ink-2); }
+  .dual input[type=range] { position: absolute; inset: 0; width: 100%; height: 16px; margin: 0; background: transparent; pointer-events: none; -webkit-appearance: none; appearance: none; }
+  .dual input[type=range]::-webkit-slider-runnable-track { background: transparent; height: 16px; }
+  .dual input[type=range]::-moz-range-track { background: transparent; }
+  .dual input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; pointer-events: auto; width: 16px; height: 16px; border-radius: 50%; border: 0; background: var(--ink-2); cursor: pointer; }
+  .dual input[type=range]::-moz-range-thumb { pointer-events: auto; width: 16px; height: 16px; border-radius: 50%; border: 0; background: var(--ink-2); cursor: pointer; }
+  .card header { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  #miniMode { display: none; margin: 0; font-size: 13px; color: var(--ink-2); }
+  .card.min .key .ends span:nth-child(2) { display: none; }
+  .card.change .year, .card.change #year, .card.change .yearkeys { display: none; }
+  .card.min { width: 230px; gap: 8px; padding: 10px 12px; }
+  .card.min h1, .card.min .lede, .card.min .links, .card.min #year, .card.min .keys, .card.min .seg, .card.min .dual, .card.min .span > span, .card.min .year .of, .card.min .key .ends + .ends { display: none; }
+  .card.min header { position: absolute; top: 8px; right: 10px; }
+  .card.min .year output { font-size: 30px; }
+  .card.min #miniMode { display: block; }
+  .tabs { display: flex; gap: 4px; }
+  .tabs button { font: inherit; font-size: 13px; color: var(--ink-3); background: transparent; border: 1px solid transparent; border-bottom: 0; border-radius: 5px 5px 0 0; padding: 4px 10px; cursor: pointer; }
+  .tabs button[aria-pressed=true] { color: var(--ink); background: var(--code); border-color: var(--rule); }
 
   /* ---- the SQL panel ---- */
   #panel {
@@ -95,7 +119,7 @@
   }
   pre { white-space: pre; overflow-x: auto; color: var(--ink-2); }
   pre mark { background: rgba(255,209,102,.16); color: var(--focus); border-bottom: 1px solid var(--focus); border-radius: 2px; padding: 0 1px; }
-  textarea { width: 100%; min-height: 128px; resize: vertical; }
+  textarea { width: 100%; min-height: 128px; resize: vertical; white-space: pre; overflow-x: auto; }
   .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .bar .grow { flex: 1; }
   .progress { height: 4px; border-radius: 2px; background: var(--panel-2); overflow: hidden; }
@@ -104,8 +128,13 @@
   .err { font-size: 13px; color: var(--warn); margin: 0; white-space: pre-wrap; font-family: "JetBrains Mono", ui-monospace, monospace; }
   .err::before { content: "SQL error: "; font-weight: 700; }
 
+  .tablewrap { max-height: 150px; overflow: auto; border: 1px solid var(--rule); border-radius: 6px; background: var(--code); margin-top: 4px; }
+  .tablewrap table { border-collapse: collapse; width: 100%; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .tablewrap th, .tablewrap td { text-align: right; padding: 2px 10px; white-space: nowrap; color: var(--ink-2); }
+  .tablewrap th { position: sticky; top: 0; background: var(--panel-2); color: var(--ink); font-weight: 500; }
   svg.chart { width: 100%; height: auto; display: block; overflow: visible; }
   svg.chart text { fill: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+  svg.chart .band { fill: var(--ink); opacity: .09; }
   svg.chart .grid { stroke: var(--rule); stroke-width: 1; }
   svg.chart .line { fill: none; stroke: var(--line); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   svg.chart .pt { fill: var(--line); }
@@ -130,22 +159,32 @@
 <body>
 <div id="map"></div>
 
-<div class="card" aria-label="Map controls">
+<div class="card" id="card" aria-label="Map controls">
   <div>
-    <h1>Landsat change in the map view</h1>
+    <header><h1>Landsat change in the map view</h1><button class="btn quiet" id="cardToggle" aria-expanded="true">Collapse</button></header>
     <p class="lede">The picture is drawn straight from the Zarr pyramid. The numbers come from SQL: DuckDB reads the same store in your browser with the zarr extension.</p>
     <p class="links"><a href="https://source.coop/kentstephen/landsat-mosaics-new-england">Dataset</a><a href="https://xql.systems/duckdb-zarr/examples/geoscience/">duckdb-zarr geoscience guide</a></p>
   </div>
   <div>
     <div class="year"><output id="yearOut" for="year"></output><span class="of" id="yearOf"></span></div>
+    <p id="miniMode">True color</p>
     <input type="range" id="year" min="0" max="0" value="0" aria-label="Year on the map">
-    <p class="keys"><button class="kbd" id="yearPrev" aria-label="Year before">[</button><button class="kbd" id="yearNext" aria-label="Year after">]</button><span>step the year</span></p>
+    <p class="keys yearkeys"><button class="kbd" id="yearPrev" aria-label="Year before">[</button><button class="kbd" id="yearNext" aria-label="Year after">]</button><span>step the year</span><button class="kbd" id="blinkBtn" aria-label="Blink between the most recent and the earliest year" style="margin-left:10px">B</button><span>blink</span></p>
     <p class="keys"><button class="kbd" id="fsBtn" aria-label="Full screen">F</button><span>full screen</span><button class="kbd" id="labelsBtn" aria-label="Place labels" aria-pressed="true" style="margin-left:10px">L</button><span id="labelsState">labels on</span></p>
   </div>
   <div class="seg" role="group" aria-label="Picture">
     <button id="mColor" data-mode="1" aria-pressed="true">True color</button>
     <button id="mNdvi" data-mode="0" aria-pressed="false">NDVI</button>
     <button id="mFalse" data-mode="2" aria-pressed="false" title="swir2, nir, red">False color</button>
+    <button id="mChange" data-mode="3" aria-pressed="false" title="Painted from a SQL query over the map view">NDVI change</button>
+  </div>
+  <div class="key" id="changeKey" hidden>
+    <div class="ramp" id="changeRamp"></div>
+    <div class="ends"><span id="changeLo"></span><span id="changeName">ndvi_change</span><span id="changeHi"></span></div>
+    <div class="ends" id="changeEnds"><span>orange: decline</span><span>blue: gain</span></div>
+    <div class="span"><span>Change window</span><output id="spanOut"></output>
+      <div class="dual"><div class="track"><i id="spanFill"></i></div><input type="range" id="early" aria-label="Change window from"><input type="range" id="recent" aria-label="Change window to"></div>
+    </div>
   </div>
   <div class="key" id="ndviKey" hidden>
     <div class="ramp" id="ndviRamp"></div>
@@ -166,27 +205,40 @@
     <pre id="pullSql" aria-label="The statement that loads one year of the map view"></pre>
     <div class="progress" aria-hidden="true"><i id="prog"></i></div>
     <p class="status" id="pullStatus">Starting DuckDB</p>
-    <p class="small">The map fills in the highlighted values: the pyramid level for this zoom, the year, and the box on screen. One statement runs per year, newest first. Moving the map starts again.</p>
+    <p class="small">The map fills in the highlighted values: the pyramid level for this zoom, the year, and the box on screen. One statement runs per year, newest first; in the NDVI change picture the compared years go first. Moving the map starts again.</p>
   </div>
 
   <div class="step">
     <h3><span><b>2.</b> Ask a question of it</span><span id="askMeta"></span></h3>
-    <textarea id="askSql" spellcheck="false" aria-label="Query over the local table. First column is plotted across, second column up."></textarea>
+    <div class="tabs" role="group" aria-label="Which query is in the box">
+      <button id="tabChart" data-tab="chart" aria-pressed="true">Chart query</button>
+      <button id="tabMap" data-tab="map" aria-pressed="false">Map query</button>
+    </div>
+    <textarea id="askSql" spellcheck="false" aria-label="Query over the local table. The chart query plots its first two columns. The map query paints lat, lon and a value."></textarea>
     <div class="bar">
       <button class="btn" id="run">Run</button>
       <span class="small">Cmd or Ctrl + Enter</span>
       <span class="grow"></span>
-      <button class="btn quiet" data-preset="mean">Mean NDVI</button>
-      <button class="btn quiet" data-preset="low">Share below 0.6</button>
+      <span id="presets"><button class="btn quiet" data-preset="mean">Mean NDVI</button>
+      <button class="btn quiet" data-preset="low">Share below 0.6</button></span>
     </div>
     <p class="err" id="askErr" hidden></p>
+    <div id="mapNote" hidden>
+      <p class="status" id="mapStatus"></p>
+      <p class="err" id="mapErr" hidden></p>
+      <p class="small">Start with lat, lon. A third numeric column is painted as color; with only lat, lon the pixels are highlighted. The chart below keeps running the chart query.</p>
+    </div>
+    <div id="out" hidden>
+      <p class="small">Output: <span id="outMeta"></span></p>
+      <div class="tablewrap"><table id="outTable"></table></div>
+    </div>
   </div>
 
   <div class="step">
     <h3><span><b>3.</b> The answer, by year</span><span id="chartMeta"></span></h3>
     <div id="chart"><p class="empty">Waiting for the first year.</p></div>
     <p class="readout" id="readout"></p>
-    <p class="small">First column across, second column up. Click a point to show that year on the map.</p>
+    <p class="small">First column across, second column up. Click a point to show that year on the map, in true color if the change view is up. Any other result is printed in step 2.</p>
   </div>
 </aside>
 <div id="boot">Opening the store</div>

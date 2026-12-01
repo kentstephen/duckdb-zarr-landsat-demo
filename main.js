@@ -1,8 +1,10 @@
 // Two readers of one Zarr pyramid. deck.gl-zarr draws the imagery from the
 // chunks; DuckDB-Wasm with the zarr extension pulls the box on screen into a
-// local table, one year at a time, and SQL over that table feeds the chart.
+// local table, one year at a time, and SQL over that table feeds the chart
+// and, in the NDVI change picture, a per-pixel grid painted on the map.
 import maplibregl from "maplibre-gl";
 import { MapboxOverlay } from "@deck.gl/mapbox";
+import { BitmapLayer } from "@deck.gl/layers";
 import { ZarrLayer } from "@developmentseed/deck.gl-zarr";
 import * as zarr from "zarrita";
 import * as duckdb from "@duckdb/duckdb-wasm";
@@ -22,6 +24,10 @@ const CLIM = [0.5, 0.92];
 // NDVI ramp: Crameri's bamako in its own direction: low NDVI is dark, dense leaf
 // cover is bright. Lightness rises steadily from one end to the other.
 const BAMAKO = ["#00404d", "#134b42", "#265737", "#3a652a", "#52741c", "#71870b", "#969206", "#c5ae32", "#ffe599"];
+// NDVI change ramp: orange is decline, blue is gain, near-white is no change.
+// The orange end stays lighter than the blue end, so the two also differ in lightness.
+const DIVERGE = ["#d9690a", "#ee8d22", "#fdb863", "#fee0b6", "#f7f7f7", "#d1e5f0", "#92c5de", "#4393c3", "#134f93"];
+const END = 3; // years at each end of the change window that stand for that end (their median)
 const glsl = (hex) => `vec3(${[1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(4)).join(", ")})`;
 const STATES = q.get("states") || ROOT.replace(/\/[^/]+$/, "/supplemental/tiger_states.parquet");
 const BUDGET = Number(q.get("budget")) || 150000; // pixels per year in the local table
@@ -50,8 +56,10 @@ const grid = layout.map((l, i) => {
 });
 
 // ---- state ----
-let year = Number(q.get("year")) || years[years.length - 1]; if (!years.includes(year)) year = years[years.length - 1];
-let mode = 1; // 0 NDVI, 1 true color, 2 false color
+let year = Number(q.get("year")) || years[0]; if (!years.includes(year)) year = years[0]; // opens on the first year
+let mode = 1; // imagery: 0 NDVI, 1 true color, 2 false color
+let change = false; // the NDVI change picture: SQL's per-pixel answer drawn over the imagery
+let heat = null;    // { canvas, bounds, n, ms } from the last map query
 
 async function getTileData(arr, opts) {
   const { device, sliceSpec, width, height, signal, z } = opts;
@@ -140,28 +148,49 @@ const statesLayer = () => stateLines && new GeoArrowPathLayer({
   id: "states", data: stateLines.batch, getPath: stateLines.line,
   getColor: [239, 233, 222, 215], getWidth: 1.5, widthUnits: "pixels", jointRounded: true, capRounded: true, pickable: false, beforeId,
 });
-const layers = () => [makeLayer(), statesLayer()].filter(Boolean);
+// the map query's answer: one texel per pixel of the local table, drawn as is
+const heatLayer = () => change && heat && new BitmapLayer({
+  id: "ndvi-change", image: heat.canvas, bounds: heat.bounds, pickable: false, beforeId,
+  textureParameters: { minFilter: "nearest", magFilter: "nearest", mipmapFilter: "none" },
+});
+const layers = () => [makeLayer(), heatLayer(), statesLayer()].filter(Boolean);
 
-// ---- the map: fills the window, opens on the cutting north of Katahdin ----
+// ---- the map: fills the window, opens on the working forest west of Millinocket ----
 const map = new maplibregl.Map({
   container: "map", style: q.get("basemap") || "https://tiles.openfreemap.org/styles/positron",
-  center: [Number(q.get("lng") ?? -69.05), Number(q.get("lat") ?? 46.05)], zoom: Number(q.get("zoom") ?? 10.2), minZoom: 4.5, maxZoom: 15,
+  center: [Number(q.get("lng") ?? -68.7574), Number(q.get("lat") ?? 45.8565)], zoom: Number(q.get("zoom") ?? 10.73), minZoom: 4.5, maxZoom: 15,
   attributionControl: false,
 });
 map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: "Landsat: USGS, via Planetary Computer" }), "bottom-left");
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-left");
 let overlay;
 const rerender = () => overlay?.setProps({ layers: layers() });
+function mountOverlay() {
+  overlay = new MapboxOverlay({ interleaved: true, layers: layers() });
+  map.addControl(overlay);
+}
+// MapLibre owns the canvas and resizes it. luma's record of the default
+// framebuffer keeps the size the canvas had when deck attached, and deck clips
+// every layer to it, so after a resize (full screen included) the imagery stops
+// short of the new edges. Tell luma the new size each time the map resizes.
+function syncDeckSize() {
+  const cc = overlay?._deck?.device?.canvasContext, c = map.getCanvas();
+  cc?._framebuffer?.resize([c.width, c.height]);
+  map.triggerRepaint();
+}
+let sizeTimer;
+const onSize = () => { syncDeckSize(); clearTimeout(sizeTimer); sizeTimer = setTimeout(schedule, 200); };
 map.on("error", (e) => boot(`Map error: ${e?.error?.message || e}`));
 
-// ---- the panel: open by default, the map pads itself so the center stays in the clear part ----
+// ---- the panel: open by default. The map is padded once, at the start, so the opening view sits in
+// the clear part; showing or hiding the panel afterwards leaves the map where it is. ----
 const panel = $("panel");
 const wide = () => matchMedia("(min-width: 821px)").matches;
 function pad() {
   const open = !panel.hidden, r = panel.getBoundingClientRect();
   map.setPadding(open ? (wide() ? { right: r.width + 14, bottom: 0 } : { right: 0, bottom: r.height + 10 }) : { right: 0, bottom: 0 });
 }
-function setPanel(open) { panel.hidden = !open; $("panelOpen").hidden = open; pad(); schedule(); }
+function setPanel(open) { panel.hidden = !open; $("panelOpen").hidden = open; schedule(); }
 $("panelClose").addEventListener("click", () => setPanel(false));
 $("panelOpen").addEventListener("click", () => setPanel(true));
 // the box SQL reads: the part of the map not under the panel, clipped to the data
@@ -194,8 +223,14 @@ yearEl.addEventListener("input", () => {
 });
 const setYear = (y) => { const i = years.indexOf(y); if (i < 0) return; yearEl.value = i; yearEl.dispatchEvent(new Event("input")); };
 const stepYear = (d) => setYear(years[Math.min(years.length - 1, Math.max(0, Number(yearEl.value) + d))]);
+// blink: jump to the most recent year, and from there to the earliest, back and forth
+const blink = () => setYear(year === years[years.length - 1] ? years[0] : years[years.length - 1]);
+$("blinkBtn").addEventListener("click", blink);
 $("yearPrev").addEventListener("click", () => stepYear(-1));
 $("yearNext").addEventListener("click", () => stepYear(1));
+// the card folds down to the year, the picture's name and its key
+const card = $("card");
+$("cardToggle").addEventListener("click", () => { const min = card.classList.toggle("min"); $("cardToggle").textContent = min ? "Expand" : "Collapse"; $("cardToggle").setAttribute("aria-expanded", String(!min)); });
 const toggleFull = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
 $("fsBtn").addEventListener("click", toggleFull);
 // the basemap's place names, on or off
@@ -206,17 +241,30 @@ function setLabels(on) {
   $("labelsBtn").setAttribute("aria-pressed", String(on)); $("labelsState").textContent = on ? "labels on" : "labels off";
 }
 $("labelsBtn").addEventListener("click", () => setLabels(!labelsOn));
-document.addEventListener("fullscreenchange", () => { map.resize(); pad(); });
+document.addEventListener("fullscreenchange", () => map.resize());
 document.addEventListener("keydown", (e) => {
   if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName) || e.metaKey || e.ctrlKey) return;
-  if (e.key === "[" || e.key === "]") stepYear(e.key === "]" ? 1 : -1);
+  if (!change && (e.key === "[" || e.key === "]")) stepYear(e.key === "]" ? 1 : -1);
+  if (!change && (e.key === "b" || e.key === "B")) blink();
+  // the change window: - and = move its from-end, _ and + its to-end
+  if (change && "-=_+".includes(e.key)) { const el = e.key === "-" || e.key === "=" ? earlyEl : recentEl; el.value = Number(el.value) + (e.key === "=" || e.key === "+" ? 1 : -1); el.dispatchEvent(new Event("input")); }
   if (e.key === "f" || e.key === "F") toggleFull();
   if (e.key === "l" || e.key === "L") setLabels(!labelsOn);
 });
-const modeButtons = [$("mColor"), $("mNdvi"), $("mFalse")];
+const modeButtons = [$("mColor"), $("mNdvi"), $("mFalse"), $("mChange")];
 $("ndviRamp").style.background = `linear-gradient(90deg, ${BAMAKO.join(", ")})`;
 $("ndviLo").textContent = `${CLIM[0]} or less`; $("ndviHi").textContent = `${CLIM[1]} or more`;
-function setMode(m) { mode = m; $("ndviKey").hidden = m !== 0; modeButtons.forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.mode) === m))); rerender(); }
+// 3 is NDVI change: the imagery stays as it was underneath, and the SQL box shows the map query
+function setMode(m) {
+  change = m === 3; if (!change) mode = m;
+  $("ndviKey").hidden = m !== 0; $("changeKey").hidden = !change;
+  card.classList.toggle("change", change); // the change view has a window, not a year: the year controls go away
+  modeButtons.forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.mode) === m)));
+  $("miniMode").textContent = modeButtons.find((b) => Number(b.dataset.mode) === m).textContent;
+  setTab(change ? "map" : "chart");
+  rerender(); drawChart();
+  if (change) return paint();
+}
 modeButtons.forEach((b) => b.addEventListener("click", () => setMode(Number(b.dataset.mode))));
 
 // ---- DuckDB-Wasm with the zarr extension ----
@@ -251,6 +299,7 @@ WHERE pixels.red BETWEEN 1 AND 65455
 const showPull = (y, lvl, box) => { $("pullSql").innerHTML = pullSql(y, lvl, box, (s) => `\u0000${s}\u0001`).replace(/[&<>]/g, (c) => esc(c)).replaceAll("\u0000", "<mark>").replaceAll("\u0001", "</mark>"); };
 
 let gen = 0, chain = Promise.resolve(), timer, loadedYears = 0;
+let tableGrid = null, paintedGen = -1; const loadedSet = new Set();
 function schedule() {
   if (!conn) return;
   clearTimeout(timer);
@@ -259,23 +308,30 @@ function schedule() {
 async function load(g) {
   if (g !== gen) return;
   const box = viewBox();
-  loadedYears = 0; points = []; $("prog").style.width = "0";
+  loadedYears = 0; loadedSet.clear(); points = []; $("prog").style.width = "0";
   if (!box) { $("pullStatus").textContent = "The view is outside the data."; $("pullMeta").textContent = ""; drawChart(); return; }
   const { l, px } = pickLevel(box);
   $("pullMeta").textContent = `${grid[l].meters} m pixels, about ${px.toLocaleString()} per year`;
   await conn.query("CREATE OR REPLACE TABLE viewport (year INTEGER, lat DOUBLE, lon DOUBLE, red DOUBLE, nir DOUBLE)");
+  tableGrid = grid[l];
   const t0 = performance.now();
   let rows = 0;
-  for (const y of [...years].reverse()) {
+  // newest first; in the NDVI change picture the years it compares go ahead of the rest, so the map can paint early
+  const need = change ? windowYears() : [], newest = [...years].reverse();
+  for (const y of [...newest.filter((v) => need.includes(v)), ...newest.filter((v) => !need.includes(v))]) {
     if (g !== gen) return;
     showPull(y, l, box);
     $("pullStatus").textContent = `Reading ${y} from the store. ${loadedYears} of ${years.length} years in.`;
     await conn.query(pullSql(y, l, box));
     if (g !== gen) return;
-    loadedYears++;
+    loadedYears++; loadedSet.add(y);
     $("prog").style.width = `${(100 * loadedYears / years.length).toFixed(1)}%`;
     await ask();
+    // the map query paints as soon as the years it compares are in
+    if (change && paintedGen !== g && windowYears().every((v) => loadedSet.has(v))) { paintedGen = g; await paint(); }
   }
+  if (g === gen && change) await paint();
+  if (g === gen) await printOut();
   rows = Number((await conn.query("SELECT count(*) AS n FROM viewport")).toArray()[0].n);
   if (g !== gen) return;
   $("pullStatus").textContent = `All ${years.length} years in: ${rows.toLocaleString()} rows in ${((performance.now() - t0) / 1000).toFixed(1)} s. The query below now runs on the local table.`;
@@ -296,37 +352,206 @@ FROM viewport
 GROUP BY year
 ORDER BY year;`,
 };
+// The map query: one value per pixel. One slider with two handles sets the change
+// window, from one year to another, the whole run by default. The change is NDVI
+// around the window's to-end minus NDVI around its from-end. Each end is the
+// median of three years, so one hazy or dry composite does not read as change;
+// a window too short to hold both ends compares its two single years.
+const earlyEl = $("early"), recentEl = $("recent");
+for (const el of [earlyEl, recentEl]) { el.min = 0; el.max = years.length - 1; }
+earlyEl.value = 0; recentEl.value = years.length - 1;
+const windows = () => {
+  const i = Number(earlyEl.value), j = Number(recentEl.value), k = j - i + 1 >= 2 * END ? END : 1;
+  return { from: [years[i], years[i + k - 1]], to: [years[j - k + 1], years[j]], k };
+};
+const windowYears = () => { const w = windows(); return years.filter((y) => (y >= w.from[0] && y <= w.from[1]) || (y >= w.to[0] && y <= w.to[1])); };
+function changeSql() {
+  const w = windows(), span = ([a, b]) => (a === b ? `year = ${a}` : `year BETWEEN ${a} AND ${b}`);
+  return `-- NDVI change across the window ${w.from[0]} to ${w.to[1]}:
+-- ${w.k > 1 ? `its last ${w.k} years minus its first ${w.k}, each end a median.` : `${w.to[1]} minus ${w.from[0]}.`}
+-- The slider on the left writes the years.
+SELECT lat, lon,
+       median(ndvi) FILTER (WHERE ${span(w.to)})
+     - median(ndvi) FILTER (WHERE ${span(w.from)}) AS ndvi_change
+FROM (SELECT year, lat, lon,
+             (nir - red) / NULLIF(nir + red, 0) AS ndvi
+      FROM viewport)
+GROUP BY lat, lon;`;
+}
+// the box holds one of two queries: the chart's, or the map's
+const sqls = { chart: PRESETS.mean, map: changeSql() };
+let tab = "chart";
 const askEl = $("askSql");
-askEl.value = PRESETS.mean;
-let points = [], yName = "", xName = "";
+askEl.value = sqls.chart;
+askEl.addEventListener("input", () => { sqls[tab] = askEl.value; });
+const tabButtons = [$("tabChart"), $("tabMap")];
+function setTab(t) {
+  tab = t; askEl.value = sqls[t];
+  tabButtons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tab === t)));
+  $("presets").hidden = t !== "chart"; $("mapNote").hidden = t !== "map";
+  if (loadedYears) printOut();
+}
+tabButtons.forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
+let sliderTimer;
+function showWindows() {
+  const w = windows();
+  $("spanOut").textContent = `${w.from[0]} to ${w.to[1]}`;
+  // the track is filled between the two handles, the way the year slider is filled up to its one
+  const pc = (el) => (100 * Number(el.value)) / (years.length - 1);
+  $("spanFill").style.left = `${pc(earlyEl).toFixed(2)}%`; $("spanFill").style.right = `${(100 - pc(recentEl)).toFixed(2)}%`;
+}
+for (const el of [earlyEl, recentEl]) el.addEventListener("input", () => {
+  if (el === earlyEl) earlyEl.value = Math.min(Number(earlyEl.value), Number(recentEl.value) - 1);
+  else recentEl.value = Math.max(Number(recentEl.value), Number(earlyEl.value) + 1);
+  showWindows(); sqls.map = changeSql(); if (tab === "map") askEl.value = sqls.map;
+  drawChart(); clearTimeout(sliderTimer); sliderTimer = setTimeout(paint, 200);
+});
+showWindows();
+
+const qi = (c) => `"${c.replaceAll('"', '""')}"`;
+// 256 colors along a ramp
+const lutOf = (stops) => {
+  const rgb = stops.map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))), out = new Uint8Array(256 * 3);
+  for (let k = 0; k < 256; k++) {
+    const t = (k / 255) * (rgb.length - 1), i = Math.min(Math.floor(t), rgb.length - 2), f = t - i;
+    for (let c = 0; c < 3; c++) out[k * 3 + c] = Math.round(rgb[i][c] + (rgb[i + 1][c] - rgb[i][c]) * f);
+  }
+  return out;
+};
+const DIV_LUT = lutOf(DIVERGE), SEQ_LUT = lutOf(BAMAKO), FLAG = [255, 209, 102];
+// Rows of (lat, lon, value) on the table's pixel grid become an image. The rows
+// of the image are spaced evenly in Web Mercator, which is how the map
+// stretches it, so each one looks up the pixel row at its own latitude.
+// With no values (v is null) every row is drawn in one highlight color.
+function heatCanvas(lat, lon, v, g, sc) {
+  let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity;
+  for (let i = 0; i < lat.length; i++) { if (lon[i] < w) w = lon[i]; if (lon[i] > e) e = lon[i]; if (lat[i] < s) s = lat[i]; if (lat[i] > n) n = lat[i]; }
+  const nx = Math.round((e - w) / g.dx) + 1, ny = Math.round((n - s) / g.dy) + 1;
+  const src = new Float32Array(nx * ny).fill(NaN);
+  for (let i = 0; i < lat.length; i++) src[Math.round((n - lat[i]) / g.dy) * nx + Math.round((lon[i] - w) / g.dx)] = v ? v[i] : 1;
+  const N = n + g.dy / 2, S = s - g.dy / 2;
+  const merc = (d) => Math.log(Math.tan(Math.PI / 4 + (d * Math.PI) / 360));
+  const mN = merc(N), mS = merc(S);
+  const img = new ImageData(nx, ny), px = img.data;
+  for (let r = 0; r < ny; r++) {
+    const latR = ((2 * Math.atan(Math.exp(mN + ((r + 0.5) / ny) * (mS - mN))) - Math.PI / 2) * 180) / Math.PI;
+    const sr = Math.min(ny - 1, Math.max(0, Math.floor((N - latR) / g.dy)));
+    for (let c = 0; c < nx; c++) {
+      const val = src[sr * nx + c];
+      if (Number.isNaN(val)) continue;
+      const o = (r * nx + c) * 4;
+      if (!v) { px[o] = FLAG[0]; px[o + 1] = FLAG[1]; px[o + 2] = FLAG[2]; px[o + 3] = 255; continue; }
+      const k = Math.round(Math.min(1, Math.max(0, (val - sc.lo) / (sc.hi - sc.lo))) * 255) * 3;
+      px[o] = sc.lut[k]; px[o + 1] = sc.lut[k + 1]; px[o + 2] = sc.lut[k + 2]; px[o + 3] = 255;
+    }
+  }
+  const canvas = document.createElement("canvas"); canvas.width = nx; canvas.height = ny;
+  canvas.getContext("2d").putImageData(img, 0, 0);
+  return { canvas, bounds: [w - g.dx / 2, S, e + g.dx / 2, N] };
+}
+// How a value column is colored: stretched over this view's 2nd to 98th
+// percentiles. With both signs it is symmetric about zero, orange below and
+// blue above; otherwise dark to light.
+function scaleFor(name, v) {
+  const sorted = Float32Array.from(v).sort(), at = (f) => sorted[Math.min(sorted.length - 1, Math.floor(f * sorted.length))];
+  const lo = at(0.02), hi = at(0.98);
+  if (lo < 0 && hi > 0) { const m = Math.max(-lo, hi, 0.02); return { kind: "div", lut: DIV_LUT, lo: -m, hi: m }; }
+  return { kind: "seq", lut: SEQ_LUT, lo, hi: hi > lo ? hi : lo + 1e-6 };
+}
+const sig = (x) => String(+x.toPrecision(3));
+function showKey(sc, name, n) {
+  const flag = !sc;
+  $("changeRamp").style.background = flag ? `rgb(${FLAG.join(",")})` : `linear-gradient(90deg, ${(sc.kind === "div" ? DIVERGE : BAMAKO).join(", ")})`;
+  $("changeLo").textContent = flag ? "" : `${sig(sc.lo)} or less`; $("changeHi").textContent = flag ? "" : `${sc.hi > 0 && sc.kind === "div" ? "+" : ""}${sig(sc.hi)} or more`;
+  $("changeName").textContent = flag ? `${n.toLocaleString()} pixels the query returned` : name;
+  $("changeEnds").hidden = flag || sc.kind !== "div" || name.toLowerCase() !== "ndvi_change";
+}
+$("changeRamp").style.background = `linear-gradient(90deg, ${DIVERGE.join(", ")})`; // until the first paint sets the numbers
+const clean = (t) => t.trim().replace(/;\s*$/, "");
+const describe = async (sql) => (await conn.query(`DESCRIBE (${sql}\n)`)).toArray().map((r) => ({ name: r.column_name, type: String(r.column_type) }));
+const isNum = (c) => /INT|DOUBLE|FLOAT|DECIMAL|REAL/.test(c.type);
+const isMapShape = (cols) => cols.length >= 2 && cols[0].name.toLowerCase() === "lat" && cols[1].name.toLowerCase() === "lon";
+const showErr = (el, e) => { el.textContent = String(e.message || e).split("\n").slice(0, 4).join("\n"); el.hidden = false; };
+
+// Run the map query and draw its answer. The first two columns are lat and lon.
+// A third numeric column is painted as color; without one the pixels are highlighted.
+async function paint() {
+  if (!conn || !tableGrid || !change) return;
+  const g = gen, tg = tableGrid, st = $("mapStatus"), err = $("mapErr");
+  const sql = clean(sqls.map);
+  try {
+    const t = performance.now();
+    const cols = await describe(sql);
+    if (cols.length < 2) throw new Error("The map query needs lat and lon as its first two columns.");
+    const val = cols[2] && isNum(cols[2]) ? cols[2] : null;
+    const res = await conn.query(val
+      ? `SELECT ${qi(cols[0].name)}::DOUBLE AS lat, ${qi(cols[1].name)}::DOUBLE AS lon, ${qi(val.name)}::FLOAT AS v FROM (${sql}\n) WHERE ${qi(val.name)} IS NOT NULL`
+      : `SELECT DISTINCT ${qi(cols[0].name)}::DOUBLE AS lat, ${qi(cols[1].name)}::DOUBLE AS lon FROM (${sql}\n)`);
+    const ms = Math.max(1, Math.round(performance.now() - t));
+    if (g !== gen) return; // the table was replaced while this ran
+    err.hidden = true;
+    if (res.numRows) {
+      const v = val ? res.getChild("v").toArray() : null, sc = val ? scaleFor(val.name, v) : null;
+      heat = { ...heatCanvas(res.getChild("lat").toArray(), res.getChild("lon").toArray(), v, tg, sc), n: res.numRows, ms, kind: sc ? sc.kind : "flag" };
+      showKey(sc, val?.name, res.numRows);
+      st.textContent = val ? `Painted ${res.numRows.toLocaleString()} pixels of ${val.name}. The map query ran in ${ms} ms.` : `Highlighted ${res.numRows.toLocaleString()} pixels. The map query ran in ${ms} ms.`;
+    } else if (loadedYears < years.length) {
+      st.textContent = "The map draws once the years the query reads are loaded.";
+    } else { heat = null; st.textContent = "The map query returned no pixels."; }
+  } catch (e) { showErr(err, e); st.textContent = ""; }
+  rerender();
+}
+
+// The chart query. Two numeric columns are plotted. A result that starts with
+// lat, lon belongs on the map, so it moves to the map query and is drawn there.
+// Anything else is only printed.
+let points = [], yName = "", xName = "", plottable = true, lastChart = PRESETS.mean;
 async function ask() {
-  const sql = askEl.value.trim().replace(/;\s*$/, "");
+  const sql = clean(sqls.chart);
   const err = $("askErr");
   try {
     const t = performance.now();
-    const cols = (await conn.query(`DESCRIBE (${sql}\n)`)).toArray().map((r) => r.column_name);
-    if (cols.length < 2) throw new Error("The query needs two columns: one to plot across, one up.");
-    const qi = (c) => `"${c.replaceAll('"', '""')}"`;
-    const res = await conn.query(`SELECT ${qi(cols[0])}::DOUBLE AS x, ${qi(cols[1])}::DOUBLE AS y FROM (${sql}\n) ORDER BY 1`);
-    points = res.toArray().map((r) => ({ x: r.x, y: r.y })).filter((p) => p.x != null && p.y != null && Number.isFinite(p.y));
-    [xName, yName] = cols;
+    const cols = await describe(sql);
+    if (isMapShape(cols)) { sqls.map = sqls.chart; sqls.chart = lastChart; err.hidden = true; setMode(3); return ask(); }
+    plottable = cols.length >= 2 && isNum(cols[0]) && isNum(cols[1]);
+    if (plottable) {
+      const res = await conn.query(`SELECT ${qi(cols[0].name)}::DOUBLE AS x, ${qi(cols[1].name)}::DOUBLE AS y FROM (${sql}\n) ORDER BY 1`);
+      points = res.toArray().map((r) => ({ x: r.x, y: r.y })).filter((p) => p.x != null && p.y != null && Number.isFinite(p.y));
+      [xName, yName] = [cols[0].name, cols[1].name]; lastChart = sqls.chart;
+    } else points = [];
     $("askMeta").textContent = `ran in ${Math.max(1, Math.round(performance.now() - t))} ms`;
     err.hidden = true;
-  } catch (e) {
-    err.textContent = String(e.message || e).split("\n").slice(0, 4).join("\n"); err.hidden = false; $("askMeta").textContent = "";
-  }
+  } catch (e) { showErr(err, e); $("askMeta").textContent = ""; }
   drawChart();
 }
-$("run").addEventListener("click", ask);
-askEl.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ask(); } });
-document.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => { askEl.value = PRESETS[b.dataset.preset]; ask(); }));
+// Print what the query in the box returns: the row count and the first rows.
+const PRINT = 50;
+const cell = (v) => v == null ? "null" : typeof v === "number" ? (Number.isInteger(v) ? String(v) : String(+v.toPrecision(6))) : esc(String(v));
+async function printOut() {
+  const el = $("out"), sql = clean(sqls[tab]);
+  if (!conn || !sql) return;
+  try {
+    const n = Number((await conn.query(`SELECT count(*) AS n FROM (${sql}\n)`)).toArray()[0].n);
+    const res = await conn.query(`SELECT * FROM (${sql}\n) LIMIT ${PRINT}`);
+    const names = res.schema.fields.map((f) => f.name);
+    $("outMeta").textContent = `${n.toLocaleString()} ${n === 1 ? "row" : "rows"}${n > PRINT ? `, first ${PRINT} shown` : ""}`;
+    $("outTable").innerHTML = `<thead><tr>${names.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${res.toArray().map((r) => `<tr>${names.map((c) => `<td>${cell(r[c])}</td>`).join("")}</tr>`).join("")}</tbody>`;
+    el.hidden = false;
+  } catch { el.hidden = true; }
+}
+// Run runs whichever query is in the box; running the map query turns the map picture on
+const runTab = async () => { await (tab === "chart" ? ask() : change ? paint() : setMode(3)); await printOut(); };
+$("run").addEventListener("click", runTab);
+askEl.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); runTab(); } });
+document.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => { sqls.chart = PRESETS[b.dataset.preset]; setTab("chart"); runTab(); }));
+
 
 // ---- step 3: the chart ----
 const fmt = (v) => Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toFixed(3);
 function drawChart() {
   const el = $("chart");
   $("chartMeta").textContent = points.length ? esc(yName) : "";
-  if (!points.length) { el.innerHTML = `<p class="empty">${loadedYears ? "The query returned no rows to plot." : "Waiting for the first year."}</p>`; $("readout").textContent = ""; return; }
+  if (!points.length) { el.innerHTML = `<p class="empty">${!loadedYears ? "Waiting for the first year." : plottable ? "The query returned no rows to plot." : "Nothing to plot: the chart takes two numeric columns. The rows are printed in step 2."}</p>`; $("readout").textContent = ""; return; }
   const W = 420, H = 190, padL = 44, padR = 10, padT = 12, padB = 22;
   const isYears = points.every((p) => p.x >= years[0] && p.x <= years[years.length - 1]);
   const x0 = isYears ? years[0] : Math.min(...points.map((p) => p.x)), x1 = isYears ? years[years.length - 1] : Math.max(...points.map((p) => p.x));
@@ -337,10 +562,13 @@ function drawChart() {
   const ticks = [0, 0.5, 1].map((f) => lo + span * 0.15 + f * (hi - lo - span * 0.3));
   const grid_ = ticks.map((v) => `<line class="grid" x1="${padL}" x2="${W - padR}" y1="${ys(v).toFixed(1)}" y2="${ys(v).toFixed(1)}"></line><text x="${padL - 6}" y="${(ys(v) + 4).toFixed(1)}" text-anchor="end">${fmt(v)}</text>`).join("");
   const path = points.map((p, k) => `${k ? "L" : "M"}${xs(p.x).toFixed(1)},${ys(p.y).toFixed(1)}`).join(" ");
-  const pts = points.map((p) => `<circle class="pt ${p.x === year ? "now" : ""}" cx="${xs(p.x).toFixed(1)}" cy="${ys(p.y).toFixed(1)}" r="3.5"></circle>`).join("");
-  const now = isYears ? `<line class="now-line" x1="${xs(year).toFixed(1)}" x2="${xs(year).toFixed(1)}" y1="${padT}" y2="${H - padB}"></line>` : "";
+  const pts = points.map((p) => `<circle class="pt ${!change && p.x === year ? "now" : ""}" cx="${xs(p.x).toFixed(1)}" cy="${ys(p.y).toFixed(1)}" r="3.5"></circle>`).join("");
+  // in the NDVI change picture, the two spans of years the map compares
+  const half = (W - padL - padR) / Math.max(x1 - x0, 1) / 2;
+  const bands = change && isYears ? Object.entries(windows()).filter(([k]) => k !== "k").map(([k, [a, b]]) => `<rect class="band" x="${(xs(a) - half).toFixed(1)}" y="${padT}" width="${(xs(b) - xs(a) + 2 * half).toFixed(1)}" height="${H - padT - padB}"></rect><text x="${((xs(a) + xs(b)) / 2).toFixed(1)}" y="${padT + 11}" text-anchor="middle">${k}</text>`).join("") : "";
+  const now = isYears && !change ? `<line class="now-line" x1="${xs(year).toFixed(1)}" x2="${xs(year).toFixed(1)}" y1="${padT}" y2="${H - padB}"></line>` : "";
   el.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(yName)} by ${esc(xName)}">
-    ${grid_}${now}<path class="line" d="${path}"></path>${pts}
+    ${bands}${grid_}${now}<path class="line" d="${path}"></path>${pts}
     <line class="cursor" id="cursor" x1="0" x2="0" y1="${padT}" y2="${H - padB}" visibility="hidden"></line>
     <text x="${padL}" y="${H - 5}">${fmt(x0).replace(/\.0+$/, "")}</text><text x="${W - padR}" y="${H - 5}" text-anchor="end">${fmt(x1).replace(/\.0+$/, "")}</text>
     <rect class="hit" x="0" y="0" width="${W}" height="${H}"></rect></svg>`;
@@ -348,23 +576,24 @@ function drawChart() {
   const near = (ev) => { const b = svg.getBoundingClientRect(), x = ((ev.clientX - b.left) / b.width) * W; return points.reduce((a, p) => Math.abs(xs(p.x) - x) < Math.abs(xs(a.x) - x) ? p : a); };
   const say = (p) => { $("readout").innerHTML = p ? `<span class="k">${esc(xName)}</span> ${p.x} &nbsp; <span class="k">${esc(yName)}</span> ${fmt(p.y)}` : ""; };
   svg.addEventListener("pointermove", (ev) => { const p = near(ev); cursor.setAttribute("x1", xs(p.x)); cursor.setAttribute("x2", xs(p.x)); cursor.setAttribute("visibility", "visible"); say(p); });
-  svg.addEventListener("pointerleave", () => { cursor.setAttribute("visibility", "hidden"); say(points.find((p) => p.x === year)); });
-  if (isYears) svg.addEventListener("click", (ev) => setYear(near(ev).x));
-  say(points.find((p) => p.x === year));
+  const rest = () => say(change ? null : points.find((p) => p.x === year));
+  svg.addEventListener("pointerleave", () => { cursor.setAttribute("visibility", "hidden"); rest(); });
+  // a click on a point shows that year; from the change view that means leaving it for true color
+  if (isYears) svg.addEventListener("click", (ev) => { const y = near(ev).x; if (change) setMode(1); setYear(y); });
+  rest();
 }
 
 // ---- go ----
 map.on("load", async () => {
   beforeId = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
-  overlay = new MapboxOverlay({ interleaved: true, layers: layers() });
-  map.addControl(overlay);
+  mountOverlay();
   loadStates().then(rerender).catch((e) => console.warn(`State lines did not load: ${e.message}`));
   pad();
   setLabels(labelsOn);
   boot("");
   try { await startDuckDB(); } catch (e) { $("pullStatus").textContent = `DuckDB did not start: ${e.message}`; return; }
   map.on("moveend", schedule);
-  map.on("resize", () => { pad(); schedule(); });
+  map.on("resize", onSize);
   schedule();
-  window.__demo = { map, years, get states() { return stateLines && { rings: stateLines.rings, points: stateLines.points }; }, sql: async (t) => (await conn.query(t)).toArray().map((r) => r.toJSON()), get loaded() { return loadedYears; }, get points() { return points; }, get gen() { return gen; } };
+  window.__demo = { map, years, get overlay() { return overlay; }, rerender, get states() { return stateLines && { rings: stateLines.rings, points: stateLines.points }; }, sql: async (t) => (await conn.query(t)).toArray().map((r) => r.toJSON()), get loaded() { return loadedYears; }, get points() { return points; }, get gen() { return gen; }, get heat() { return heat && { n: heat.n, ms: heat.ms, w: heat.canvas.width, h: heat.canvas.height, bounds: heat.bounds }; } };
 });
